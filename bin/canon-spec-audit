@@ -1,0 +1,293 @@
+#!/usr/bin/env bash
+# canon-spec-audit — does this Product Spec meet the frozen spec contract?
+#
+#   canon-spec-audit [options] [<spec.product-spec.md | dir>...]
+#
+#   --vault PATH   vault to read (default: via canon-path). With no files named,
+#                  every Specs/*.product-spec.md in it is checked.
+#   --staged       check the STAGED copy of each staged Specs/*.product-spec.md
+#                  in the current git repo (what the vault pre-commit hook runs)
+#   --json         machine-readable findings on stdout
+#   --quiet        failures and the summary only
+#
+# The contract is the Product Spec template in Templates/: frontmatter keys,
+# five mandatory sections in a fixed order, and four `productspec-` fenced blocks.
+# This tool and that template are FROZEN TOGETHER. The kit once shipped a
+# template whose fence names its own validator never accepted, so every spec made
+# from the template failed the check. If you change a key here, change the
+# template in the SAME commit; test/run.sh asserts the blank template passes.
+#
+# Two severities, and only one can fail anything:
+#   VIOLATION  the contract is broken — exit 1
+#   GAP        worth a look, never fails: an open [NEEDS CLARIFICATION] marker in
+#              a spec that is still a draft. The same marker in an `accepted` or
+#              `shipped` spec IS a violation — the spec claims a decision that
+#              was never made.
+#
+# READ-ONLY. It never edits a spec, not even to rename a legacy fence; it tells
+# you the exact rename instead, because a silent rewrite of somebody's spec is
+# the one thing worse than a failing check.
+
+set -uo pipefail
+
+CANON_VERSION="0.3.0"
+usage() { sed -n '2,/^[^#]/p' "$0" | sed '$d;s/^#[[:space:]]\{0,1\}//'; }
+case "${1:-}" in
+  --version|-V) printf 'canon %s\n' "$CANON_VERSION"; exit 0 ;;
+  -h|--help)    usage; exit 0 ;;
+esac
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VAULT=""; MODE="text"; QUIET=0; STAGED=0
+TARGETS=()
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --vault)  VAULT="${2:?$1 needs a value}"; shift 2 ;;
+    --staged) STAGED=1; shift ;;
+    --json)   MODE="json"; shift ;;
+    --quiet)  QUIET=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    -*) echo "canon-spec-audit: unknown option: $1" >&2; exit 2 ;;
+    *)  TARGETS[${#TARGETS[@]}]="$1"; shift ;;
+  esac
+done
+
+if [ "$STAGED" = 1 ]; then
+  ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "canon-spec-audit: --staged needs a git repo" >&2; exit 2; }
+  # `name::<path>` tells the python side to read the staged blob, not the file:
+  # the working-tree copy may already hold edits that are not being committed.
+  while IFS= read -r f; do
+    [ -n "$f" ] && TARGETS[${#TARGETS[@]}]="staged::$ROOT::$f"
+  done <<EOF
+$(git -C "$ROOT" diff --cached --name-only --diff-filter=ACMR -- 'Specs/*.product-spec.md' 2>/dev/null)
+EOF
+  [ "${#TARGETS[@]}" -eq 0 ] && exit 0
+elif [ "${#TARGETS[@]}" -eq 0 ]; then
+  if [ -z "$VAULT" ]; then
+    R="$HERE/canon-path"; [ -x "$R" ] || R="$(command -v canon-path 2>/dev/null || true)"
+    [ -n "$R" ] && [ -x "$R" ] && VAULT="$("$R" 2>/dev/null || true)"
+  fi
+  [ -n "$VAULT" ] || { echo "canon-spec-audit: name a spec, or configure a vault (\$CANON_HOME or --vault)" >&2; exit 2; }
+  [ -d "$VAULT/Specs" ] || { echo "canon-spec-audit: no Specs/ folder in ${VAULT}" >&2; exit 2; }
+  TARGETS[0]="$VAULT/Specs"
+fi
+
+python3 - "$MODE" "$QUIET" "${TARGETS[@]}" <<'PY'
+import json, os, re, subprocess, sys
+
+mode, quiet = sys.argv[1], sys.argv[2] == "1"
+targets = sys.argv[3:]
+
+# ---------------------------------------------------------------------------
+# FROZEN — must match templates/vault/Templates/Product Spec.md.
+# ---------------------------------------------------------------------------
+FRONTMATTER = ["spec_format_version", "title", "artifact_type", "author",
+               "created_at", "updated_at"]
+ARTIFACT = {"prd", "hypothesis", "openspec_proposal"}
+SECTIONS = ["Problem", "Hypothesis", "Scope", "Acceptance Criteria", "Success Metrics"]
+EVAL_TYPE = ["exact_match", "contains", "regex", "llm_judge", "human_review"]
+EVAL_EVALUATOR = ["deterministic", "llm", "human"]
+TARGET_STATUS = {"committed", "provisional"}
+SETTLED = {"accepted", "shipped"}
+# Fence names the kit's template used before the contract was frozen. Named so
+# the error can say exactly what to rename, instead of "missing block".
+LEGACY = {"scope": "productspec-scope",
+          "acceptance-criteria": "productspec-acceptance-criteria",
+          "success-metrics": "productspec-success-metrics",
+          "ai-evals": "productspec-ai-evals"}
+CLARIFY = re.compile(r"\[NEEDS CLARIFICATION[^\]]*\]")
+
+
+def expand(t):
+    if t.startswith("staged::"):
+        _, root, rel = t.split("::", 2)
+        return [(rel, ("staged", root, rel))]
+    if os.path.isdir(t):
+        out = []
+        for name in sorted(os.listdir(t)):
+            if name.endswith(".product-spec.md"):
+                p = os.path.join(t, name)
+                out.append((p, ("file", p)))
+        return out
+    return [(t, ("file", t))]
+
+
+def read(src):
+    if src[0] == "staged":
+        r = subprocess.run(["git", "-C", src[1], "show", ":" + src[2]],
+                           capture_output=True)
+        if r.returncode:
+            raise OSError("cannot read staged blob")
+        return r.stdout.decode("utf-8", "replace")
+    with open(src[1], encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+
+
+def records(block):
+    out, cur = [], None
+    for line in block.split("\n"):
+        if line.startswith("- "):
+            if cur is not None:
+                out.append(cur)
+            cur = line + "\n"
+        elif cur is not None:
+            cur += line + "\n"
+    if cur is not None:
+        out.append(cur)
+    return out
+
+
+def field(rec, key):
+    m = re.search(r"\b" + key + r":\s*(\S+)", rec)
+    return m.group(1).strip('"\'') if m else None
+
+
+def audit(text):
+    v, g = [], []
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return ["missing frontmatter start (---)"], g
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), -1)
+    if end < 0:
+        return ["missing frontmatter end (---)"], g
+    fm = "\n".join(lines[1:end])
+    body_lines = lines[end + 1:]
+    body = "\n".join(body_lines)
+
+    for k in FRONTMATTER:
+        if not re.search(r"^" + k + r":", fm, re.M):
+            v.append("frontmatter missing: " + k)
+    if not re.search(r"^created_at:", fm, re.M) and re.search(r"^created:", fm, re.M):
+        v.append("legacy frontmatter: rename created/updated to created_at/updated_at")
+    m = re.search(r'^artifact_type:\s*"?([a-z_]+)"?', fm, re.M)
+    if m and m.group(1) not in ARTIFACT:
+        v.append("artifact_type invalid: " + m.group(1))
+    m = re.search(r"^spec_revision:\s*(\S+)", fm, re.M)
+    if m and not re.match(r"^[1-9][0-9]*$", m.group(1)):
+        v.append("spec_revision must be a positive integer: " + m.group(1))
+    for m in re.finditer(r'^\s*-\s*id:\s*"?(custom-[^"\n]*)"?', fm, re.M):
+        if not re.match(r"^custom-[a-z0-9]+(-[a-z0-9]+)*$", m.group(1)):
+            v.append("bad custom-section id: " + m.group(1))
+    sm = re.search(r'^status:\s*"?([a-z_]+)', fm, re.M)
+    status = sm.group(1) if sm else ""
+
+    heads = [m.group(1) for m in (re.match(r"^##\s+(.+?)\s*$", l) for l in body_lines) if m]
+    idx = [heads.index(h) if h in heads else -1 for h in SECTIONS]
+    for h, i in zip(SECTIONS, idx):
+        if i < 0:
+            v.append("missing section: " + h)
+        if heads.count(h) > 1:
+            v.append("duplicate section: " + h)
+    present = [i for i in idx if i >= 0]
+    if present != sorted(present):
+        v.append("mandatory sections out of order")
+
+    def block(name):
+        m = re.search(r"```" + re.escape(name) + r"\n([\s\S]*?)```", body)
+        return m.group(1) if m else None
+
+    def missing(name):
+        old = next((k for k, n in LEGACY.items() if n == name), None)
+        if old and block(old) is not None:
+            return "legacy fence `%s` — rename it to `%s`" % (old, name)
+        return "missing %s block" % name
+
+    scope = block("productspec-scope")
+    if scope is None:
+        v.append(missing("productspec-scope"))
+    elif not re.search(r"^\s*-\s+\S", scope, re.M):
+        v.append("productspec-scope has no items")
+
+    ac = block("productspec-acceptance-criteria")
+    if ac is None:
+        v.append(missing("productspec-acceptance-criteria"))
+    else:
+        recs = records(ac)
+        if not recs:
+            v.append("acceptance-criteria block has no items")
+        for r in recs:
+            i = field(r, "id") or "(none)"
+            if not re.match(r"^AC-[1-9][0-9]*$", i):
+                v.append("acceptance-criterion id must be AC-<n>: " + i)
+            if "criterion:" not in r:
+                v.append("acceptance-criterion missing criterion: " + i)
+
+    sm_b = block("productspec-success-metrics")
+    if sm_b is None:
+        v.append(missing("productspec-success-metrics"))
+    else:
+        recs = records(sm_b)
+        if not recs:
+            v.append("success-metrics block has no items")
+        for r in recs:
+            i = field(r, "id") or "(none)"
+            if not re.match(r"^SM-[1-9][0-9]*$", i):
+                v.append("success-metric id must be SM-<n>: " + i)
+            for k in ("metric", "target", "window"):
+                if not re.search(r"\b" + k + ":", r):
+                    v.append("success-metric %s missing %s" % (i, k))
+            ts = field(r, "target_status")
+            if ts and ts not in TARGET_STATUS:
+                v.append("success-metric %s bad target_status: %s" % (i, ts))
+            if ts == "provisional" and "target_owner:" not in r:
+                v.append("success-metric %s provisional requires target_owner" % i)
+
+    ev = block("productspec-ai-evals")
+    if ev is None and block("ai-evals") is not None:
+        v.append(missing("productspec-ai-evals"))
+    for r in records(ev or ""):
+        i = field(r, "id") or "(none)"
+        if not re.match(r"^EVAL-[1-9][0-9]*$", i):
+            v.append("ai-eval id must be EVAL-<n>: " + i)
+        ty = field(r, "type")
+        if ty not in EVAL_TYPE:
+            v.append("ai-eval %s type must be one of %s: %s" % (i, "|".join(EVAL_TYPE), ty))
+        e = field(r, "evaluator")
+        if e not in EVAL_EVALUATOR:
+            v.append("ai-eval %s evaluator must be one of %s: %s" % (i, "|".join(EVAL_EVALUATOR), e))
+        if "cases:" not in r:
+            v.append("ai-eval %s missing cases" % i)
+        elif "input:" not in r or "expected:" not in r:
+            v.append("ai-eval %s cases need input + expected" % i)
+
+    # Markers inside HTML comments are the template's own instructions, not
+    # open questions, so they are stripped before counting.
+    live = re.sub(r"<!--[\s\S]*?-->", "", body)
+    live = re.sub(r"`[^`\n]*`", "", live)
+    open_q = len(CLARIFY.findall(live))
+    if open_q:
+        msg = "%d open [NEEDS CLARIFICATION] marker%s" % (open_q, "" if open_q == 1 else "s")
+        if status in SETTLED:
+            v.append(msg + " in a spec marked " + status)
+        else:
+            g.append(msg)
+    return v, g
+
+
+results, failed = [], 0
+for t in targets:
+    for name, src in expand(t):
+        try:
+            v, g = audit(read(src))
+        except OSError as e:
+            v, g = ["read error: " + str(e)], []
+        failed += bool(v)
+        results.append({"file": name, "violations": v, "gaps": g})
+
+if mode == "json":
+    print(json.dumps({"checked": len(results), "failed": failed, "results": results}, indent=2))
+else:
+    for r in results:
+        if r["violations"]:
+            print("FAIL  " + r["file"])
+            for e in r["violations"]:
+                print("        VIOLATION  " + e)
+        elif not quiet:
+            print("PASS  " + r["file"])
+        if not quiet:
+            for e in r["gaps"]:
+                print("        GAP        " + e)
+    print("\n%d/%d valid" % (len(results) - failed, len(results)))
+sys.exit(1 if failed else 0)
+PY
