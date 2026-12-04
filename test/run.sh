@@ -1225,6 +1225,64 @@ is "unscanned repo pointers are not called dead" "$(Q=count R=DS-POINTER-DEAD pi
 "$DA" >/dev/null 2>&1; is "refuses to run with no repo" "$?" "2"
 
 # ---------------------------------------------------------------------------
+section "spec canon"
+# The scar itself: the Product Spec template's fences never matched the validator
+# written against it, so every spec made from the template failed. The blank
+# template passing its own tool is the assertion that would have caught it.
+SA="$KIT/bin/canon-spec-audit"
+PST="$V8/Templates/Product Spec.md"
+"$SA" "$PST" >/dev/null 2>&1; is "the blank Product Spec template passes its own audit" "$?" "0"
+SAJ="$("$SA" --json "$PST" 2>/dev/null)"
+has "json output names the result count" "$SAJ" '"checked": 1'
+SPD="$SB/specs"; mkdir -p "$SPD"
+# Legacy fences fail, and the error names the exact rename rather than "missing".
+sed -e 's/```productspec-scope/```scope/' "$PST" > "$SPD/legacy.product-spec.md"
+OUTSA="$("$SA" "$SPD/legacy.product-spec.md" 2>&1)"; rc=$?
+is  "a legacy fence fails"              "$rc" "1"
+has "the failure names the rename"      "$OUTSA" "rename it to \`productspec-scope\`"
+# Sections out of order.
+python3 - "$PST" "$SPD/order.product-spec.md" <<'ORDPY'
+import sys
+s = open(sys.argv[1]).read()
+s = s.replace("## Problem", "## TMP").replace("## Hypothesis", "## Problem").replace("## TMP", "## Hypothesis")
+open(sys.argv[2], "w").write(s)
+ORDPY
+has "sections out of order fail" "$("$SA" "$SPD/order.product-spec.md" 2>&1)" "out of order"
+# A provisional target with no owner.
+sed -e '/target_owner:/d' "$PST" > "$SPD/owner.product-spec.md"
+has "a provisional target needs an owner" "$("$SA" "$SPD/owner.product-spec.md" 2>&1)" "provisional requires target_owner"
+# [NEEDS CLARIFICATION] is a GAP in a draft and a VIOLATION once accepted.
+sed -e 's/^Who has the pain.*/Who has the pain [NEEDS CLARIFICATION: which team?]/' "$PST" > "$SPD/draft.product-spec.md"
+OUTSA="$("$SA" "$SPD/draft.product-spec.md" 2>&1)"; rc=$?
+is  "an open question in a draft does not fail" "$rc" "0"
+has "an open question in a draft is a GAP"      "$OUTSA" "GAP        1 open [NEEDS CLARIFICATION]"
+sed -e 's/^status: draft/status: accepted/' "$SPD/draft.product-spec.md" > "$SPD/acc.product-spec.md"
+has "an open question in an accepted spec fails" "$("$SA" "$SPD/acc.product-spec.md" 2>&1)" "in a spec marked accepted"
+# A directory is checked file by file.
+"$SA" "$SPD" >/dev/null 2>&1; is "a directory with bad specs fails" "$?" "1"
+"$SA" --vault "$V8" >/dev/null 2>&1; is "an empty Specs/ passes" "$?" "0"
+
+# The gate must actually run: a broken staged spec cannot be committed.
+V9="$SB/vault9"; "$KIT/bin/canon-init-vault" "$V9" >/dev/null 2>&1
+( cd "$V9" && git init -q 2>/dev/null; git_q add -A >/dev/null; git_q commit -qm init >/dev/null )
+"$KIT/bin/canon-install-vault-hooks" "$V9" >/dev/null 2>&1
+is "the spec audit is vendored into the vault" "$([ -x "$V9/.canon/canon-spec-audit" ] && echo y)" "y"
+cp "$SPD/legacy.product-spec.md" "$V9/Specs/bad.product-spec.md"
+( cd "$V9" && git add Specs/bad.product-spec.md && git_q commit -qm bad >/dev/null 2>&1 )
+is "the pre-commit hook blocks a broken spec" "$?" "1"
+( cd "$V9" && CANON_SKIP_SPEC=1 git_q commit -qm bad >/dev/null 2>&1 )
+is "CANON_SKIP_SPEC=1 lets it through" "$?" "0"
+cp "$PST" "$V9/Specs/good.product-spec.md"
+( cd "$V9" && git add Specs/good.product-spec.md && git_q commit -qm good >/dev/null 2>&1 )
+is "the pre-commit hook passes a valid spec" "$?" "0"
+# Staged content wins over the working tree: fixing the file without re-staging
+# must not sneak a broken blob past the gate.
+cp "$SPD/legacy.product-spec.md" "$V9/Specs/later.product-spec.md"
+( cd "$V9" && git add Specs/later.product-spec.md && cp "$PST" Specs/later.product-spec.md && git_q commit -qm later >/dev/null 2>&1 )
+is "the hook reads the staged blob, not the working tree" "$?" "1"
+cd "$KIT"
+
+# ---------------------------------------------------------------------------
 section "testing canon"
 # Same tripwire as the design canon, for the same reason: the machine-readable
 # half ships with a validator, so the template and the tool must agree on the

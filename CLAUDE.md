@@ -18,7 +18,7 @@ first, because the rules there are enforced by review, not just by CI.
   lists the per-runtime opt-outs, and `--uninstall` reverses an install.
 - Every tool in `bin/` runs standalone and answers `--help` and `--version`
   (`canon-path`, `canon-sync`, `canon-scan`, `canon-status`, `canon-init-vault`,
-  `canon-pack`, `canon-test-audit`, `canon-design-audit`, …).
+  `canon-pack`, `canon-spec-audit`, `canon-test-audit`, `canon-design-audit`, …).
 - The plugin manifest is `.claude-plugin/`. Skills, commands and hooks live in
   `skills/`, `commands/` and `hooks/`.
 

@@ -72,9 +72,13 @@ the work up cold goes in the handoff. The handoff is the one that saves you when
 someone leaves — so write down the half-finished branch and the manual step, not
 just the clean parts.
 
-If you want machine validation of the fenced blocks, write a small validator
-against **your own frozen schema** rather than depending on an external standard
-that ships breaking changes. Templates are in `Templates/`.
+The fenced blocks are a **frozen contract**, owned by this vault rather than by an
+external standard that ships breaking changes. `canon-spec-audit` checks it, and the
+vault's pre-commit hook runs it on every staged spec, so a spec that breaks the
+contract cannot land. Where a spec has an unresolved guess, it says so inline as
+`[NEEDS CLARIFICATION: …]` rather than inventing an answer; the audit lets a draft
+carry those and fails an `accepted` spec that still does. Templates are in
+`Templates/`.
 
 ## The design canon
 
@@ -99,7 +103,7 @@ an exported image under `Attachments/Design/` (cheapest — no network, no auth)
 Figma `{ file, node }`, then `impl: repo/path`. Omit a key you do not have rather
 than writing `TODO` — absence is the signal, and coverage is *derived* from it.
 
-Unlike the spec blocks above, these **do** ship with a validator:
+Like the spec blocks above, these ship with a validator:
 `canon-design-audit` parses them, and its key list is frozen against the template.
 It also scans the code repos and reports what has drifted. It measures; it does not
 enforce. Enforcement is CODEOWNERS on the token files plus branch protection.

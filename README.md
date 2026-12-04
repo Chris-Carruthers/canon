@@ -6,7 +6,7 @@
   <a href="https://github.com/Chris-Carruthers/canon/actions/workflows/ci.yml"><img src="https://github.com/Chris-Carruthers/canon/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/license-MIT-A78BFA" alt="MIT">
   <img src="https://img.shields.io/badge/requires-bash%20%C2%B7%20git%20%C2%B7%20python3-6366F1" alt="requirements">
-  <img src="https://img.shields.io/badge/tests-406%20passing-22C55E" alt="tests">
+  <img src="https://img.shields.io/badge/tests-422%20passing-22C55E" alt="tests">
 </p>
 
 canon gives your team's AI agents one shared knowledge vault: Markdown in a Git
@@ -288,6 +288,7 @@ flowchart LR
 | **`canon-status`** | Are you in step with the team? Silent when you are |
 | **`canon-trust`** | Who wrote each note, who confirmed it, what has gone stale |
 | **`canon-verify`** | Records that a human read a note and stands behind it |
+| **`canon-spec-audit`** | Does this Product Spec meet the frozen spec contract? Runs in the vault's pre-commit hook on every staged spec |
 | **`canon-test-audit`** | Is it tested, and does the check that says so actually run? Reads the report your suite wrote; never runs your tests |
 | **`canon-design-audit`** | Does the code match the design canon? Derives violations and coverage every run; never compares token values |
 | **…`--export`** | The whole canon as JSON, values read from the code at call time — so an agent reads one document instead of re-parsing the vault |
