@@ -1280,7 +1280,7 @@ is "the pre-commit hook passes a valid spec" "$?" "0"
 cp "$SPD/legacy.product-spec.md" "$V9/Specs/later.product-spec.md"
 ( cd "$V9" && git add Specs/later.product-spec.md && cp "$PST" Specs/later.product-spec.md && git_q commit -qm later >/dev/null 2>&1 )
 is "the hook reads the staged blob, not the working tree" "$?" "1"
-cd "$KIT"
+cd "$KIT" || exit 1
 
 # ---------------------------------------------------------------------------
 section "testing canon"
