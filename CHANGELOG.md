@@ -68,6 +68,23 @@ public surface is the CLI flags, the config variables, and the file formats
 
 ### Added
 
+- **`canon-spec-audit`, and the Product Spec scar is closed.** The kit's template
+  used fences (`scope`, `acceptance-criteria`, …) and frontmatter (`created`,
+  `updated`) that the spec contract never accepted, so every spec made from it
+  failed validation. The template now carries the frozen contract (`productspec-*`
+  fences, `spec_format_version`, `artifact_type`, `created_at`/`updated_at`), and
+  `canon-spec-audit` checks it. The tool and the template are frozen together,
+  and `test/run.sh` asserts the blank template passes.
+  - The vault pre-commit hook now runs it on the **staged** content of each staged
+    `Specs/*.product-spec.md`. Older specs elsewhere in the vault never block a
+    commit. Bypass with `CANON_SKIP_SPEC=1`.
+  - A legacy fence fails with the exact rename, not "missing block". The tool never
+    rewrites a spec.
+  - `[NEEDS CLARIFICATION: …]` markers (borrowed from spec-kit) are a GAP in a
+    draft and a VIOLATION in a spec marked `accepted` or `shipped`.
+  - **Breaking for specs made from the old template:** rename the four fences and
+    the two date keys. The audit names each one.
+
 - **`code-index` skill.** Points agents at
   [code-index](https://github.com/Chris-Carruthers/code-index), a separate MIT tool
   that indexes every git checkout on the machine and returns exact `repo/path:line`

@@ -74,7 +74,7 @@ mkdir -p "$VAULT/.canon"
 # This list is hand-maintained, which means a new tool is one forgotten edit
 # away from never reaching a vault. test/run.sh asserts every canon-*-audit in
 # bin/ appears here, so the omission fails a build instead of going unnoticed.
-TOOLS="canon-scan canon-guard canon-path canon-install-vault-hooks canon-trust canon-verify canon-status canon-design-audit canon-test-audit"
+TOOLS="canon-scan canon-guard canon-path canon-install-vault-hooks canon-trust canon-verify canon-status canon-design-audit canon-test-audit canon-spec-audit"
 for tool in $TOOLS; do
   [ -f "$KIT_DIR/bin/$tool" ] && cp "$KIT_DIR/bin/$tool" "$VAULT/.canon/$tool"
   [ -f "$VAULT/.canon/$tool" ] && chmod +x "$VAULT/.canon/$tool"

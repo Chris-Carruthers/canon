@@ -1,11 +1,13 @@
 ---
 type: spec
+spec_format_version: "1.0"
 title: "<Title>"
+artifact_type: prd       # prd | hypothesis | openspec_proposal
 status: draft            # draft | accepted | shipped | superseded
 spec_revision: 1
 author: "<name>"
-created: YYYY-MM-DD
-updated: YYYY-MM-DD
+created_at: YYYY-MM-DD
+updated_at: YYYY-MM-DD
 generated: { by: <actor>, at: YYYY-MM-DDTHH:MM:SSZ }
 ---
 
@@ -25,9 +27,12 @@ in order and do not merge them:
   Acceptance  — pre-launch pass/fail gates
   Success     — post-launch behaviour change
 
-The fenced blocks give you machine-checkable structure. IDs are sequential per
-prefix (AC-1, AC-2… / SM-1, SM-2…). If you write a validator, that is what it
-reads; if you do not, the structure still keeps humans and agents honest.
+The fenced blocks are a FROZEN contract, checked by `canon-spec-audit` (and by
+the vault's pre-commit hook on every staged spec). Keep the `productspec-` fence
+names and the frontmatter keys exactly as written: the tool's key sets and this
+template change together or not at all. IDs are sequential per prefix (AC-1,
+AC-2… / SM-1, SM-2…), and other documents cite them — a spec-kit spec.md maps
+each AC-n to a user story, a Handoff mirrors each one with evidence.
 
 Delete the sections that do not apply — an empty ritual section is worse than
 an absent one. Keep this file under 500 lines.
@@ -45,7 +50,7 @@ why you believe that. No metrics, thresholds, or feature lists here.
 
 ## Scope
 
-```scope
+```productspec-scope
 in:
   - what ships
 out:
@@ -61,7 +66,7 @@ Pre-launch pass/fail gates. Prose alone is not a criterion — each item must be
 checkable by someone who did not write it. Tag non-functional gates in the
 criterion text so they are greppable.
 
-```acceptance-criteria
+```productspec-acceptance-criteria
 - id: AC-1
   criterion: <functional gate — observable, binary>
 - id: AC-2
@@ -71,7 +76,7 @@ criterion text so they are greppable.
 ```
 
 <!-- Delete this block unless the feature has AI/model behaviour to evaluate. -->
-```ai-evals
+```productspec-ai-evals
 - id: EVAL-1
   type: exact_match          # exact_match | contains | regex | llm_judge | human_review
   evaluator: deterministic   # deterministic | llm | human
@@ -87,7 +92,7 @@ Post-launch behaviour, not launch activity. "Shipped" is not a metric. Mark
 whether each target is committed or still provisional — a provisional target
 needs a named owner, or it will never become committed.
 
-```success-metrics
+```productspec-success-metrics
 - id: SM-1
   metric: <business or user outcome>
   target: ">= X%"
@@ -148,6 +153,10 @@ What could fail, how you would detect it, and the fallback.
 ## Open Questions
 
 Track these here, where they stay attached to the intent that raised them.
+Anywhere in the spec, mark a guess you could not resolve inline as
+`[NEEDS CLARIFICATION: <the question>]` instead of inventing an answer. Three is
+plenty; more means the spec is not ready. `canon-spec-audit` fails a spec marked
+`accepted` or `shipped` that still carries one.
 - [ ] ...
 
 ## Rollout
@@ -161,6 +170,6 @@ Sequencing, feature flags, environment gates, who is affected and when.
 - Decisions: [[ ]]
 
 <!--
-Revision log — bump spec_revision and updated on meaningful intent changes:
+Revision log — bump spec_revision and updated_at on meaningful intent changes:
 - r1 (YYYY-MM-DD) — initial.
 -->

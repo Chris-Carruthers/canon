@@ -45,7 +45,7 @@ VAULT="$(cd "$VAULT" && pwd)"
 # scripts can bootstrap itself on a fresh clone with no other checkout, which is
 # the only way onboarding works for someone who doesn't have this kit.
 mkdir -p "$VAULT/.canon"
-for tool in canon-scan canon-guard; do
+for tool in canon-scan canon-guard canon-spec-audit; do
   src="$HERE/$tool"; dst="$VAULT/.canon/$tool"
   [ -f "$src" ] || continue
   if [ "$(cd "$(dirname "$src")" && pwd)/$tool" != "$(cd "$(dirname "$dst")" && pwd)/$tool" ]; then
@@ -98,12 +98,13 @@ fi
 
 cat > "$HOOK" <<'EOF'
 #!/usr/bin/env bash
-# Installed by canon-install-vault-hooks. Two checks before a vault commit:
-#   canon-scan   — credentials / obvious identifiers (blocks)
-#   canon-guard  — governed paths you do not own (warns by default)
+# Installed by canon-install-vault-hooks. Three checks before a vault commit:
+#   canon-guard       — governed paths you do not own (warns by default)
+#   canon-spec-audit  — staged Specs/*.product-spec.md meet the spec contract (blocks)
+#   canon-scan        — credentials / obvious identifiers (blocks)
 #
 # Bypass (be sure):  git commit --no-verify
-#   or per-check:    CANON_SKIP_SCAN=1  /  CANON_GUARD=off
+#   or per-check:    CANON_GUARD=off  /  CANON_SKIP_SPEC=1  /  CANON_SKIP_SCAN=1
 set -uo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 
@@ -131,6 +132,15 @@ if [ "${CANON_GUARD:-warn}" != "off" ]; then
   fi
 fi
 
+# Only staged specs are checked, and only their staged content: a vault with
+# older specs that predate the contract can still commit everything else.
+if [ "${CANON_SKIP_SPEC:-0}" != "1" ]; then
+  SPEC="$(find_tool canon-spec-audit)"
+  if [ -n "$SPEC" ] && [ -x "$SPEC" ]; then
+    "$SPEC" --staged --quiet || { echo "pre-commit: fix the spec above, or CANON_SKIP_SPEC=1 to commit anyway" >&2; exit 1; }
+  fi
+fi
+
 if [ "${CANON_SKIP_SCAN:-0}" = "1" ]; then exit 0; fi
 SCAN="$(find_tool canon-scan)"
 if [ -z "$SCAN" ] || [ ! -x "$SCAN" ]; then
@@ -142,7 +152,7 @@ EOF
 chmod +x "$HOOK"
 
 echo "installed: $HOOK"
-echo "tools:     $VAULT/.canon/{canon-scan,canon-guard}"
+echo "tools:     $VAULT/.canon/{canon-scan,canon-guard,canon-spec-audit}"
 cat <<EOF
 
 Note: .git/hooks is NOT shared by cloning. Each teammate must run this once:
